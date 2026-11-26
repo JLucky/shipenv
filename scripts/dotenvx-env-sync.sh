@@ -79,15 +79,59 @@ run_dotenvx() {
   "${DOTENVX_CMD[@]}" "$@"
 }
 
+sanitize_slug() {
+  printf '%s' "$1" | tr '[:lower:]' '[:upper:]' | sed 's/[^A-Z0-9_]/_/g'
+}
+
+dir_slug_for_file() {
+  local dir="$1"
+  # Path separators become a double underscore so that directory layouts
+  # such as apps/web and apps-web can never collapse into the same key.
+  printf '%s' "$dir" | sed 's|/|__|g' | tr '[:lower:]' '[:upper:]' | sed 's/[^A-Z0-9_]/_/g'
+}
+
+managed_file_core_suffix() {
+  local base
+  base="$(basename "$1")"
+
+  case "$base" in
+    .env)
+      echo ""
+      ;;
+    .env.*)
+      sanitize_slug "${base#.env.}"
+      ;;
+    *)
+      sanitize_slug "$base"
+      ;;
+  esac
+}
+
 env_suffix_for_file() {
   local file="$1"
-  if [ "$file" = ".env" ]; then
-    echo ""
+  local dir
+  dir="$(dirname "$file")"
+
+  local core
+  core="$(managed_file_core_suffix "$file")"
+
+  # Root-level files keep their historical suffix so existing .env.keys
+  # entries stay valid across upgrades.
+  if [ "$dir" = "." ]; then
+    echo "$core"
     return
   fi
 
-  local suffix="${file#.env.}"
-  echo "$suffix" | tr '[:lower:]-.' '[:upper:]__'
+  # Nested files get a directory-qualified suffix so two files with the same
+  # base name (apps/web/.env.production vs .env.production) never share a
+  # dotenvx key.
+  local dir_slug
+  dir_slug="$(dir_slug_for_file "$dir")"
+  if [ -z "$core" ]; then
+    core="ENV"
+  fi
+
+  echo "${dir_slug}_${core}"
 }
 
 encrypted_path_for() {
@@ -98,14 +142,25 @@ encrypted_path_for() {
 dotenvx_work_file_for() {
   local dir="$1"
   local plain_file="$2"
-  case "$plain_file" in
-    .env|.env.*)
-      echo "$dir/$(basename "$plain_file")"
-      ;;
-    *)
-      echo "$dir/.env.$(env_suffix_for_file "$plain_file")"
-      ;;
-  esac
+
+  local file_dir
+  file_dir="$(dirname "$plain_file")"
+
+  # Root-level .env / .env.* keep their original file name so dotenvx keeps
+  # deriving the historical key names (DOTENV_PRIVATE_KEY_PRODUCTION, ...).
+  if [ "$file_dir" = "." ]; then
+    case "$plain_file" in
+      .env|.env.*)
+        echo "$dir/$(basename "$plain_file")"
+        return
+        ;;
+    esac
+  fi
+
+  # Everything else (nested env files, wrangler.toml, ...) is flattened into a
+  # single safe file name inside the working directory. The original path is
+  # preserved by the caller, never by dotenvx.
+  echo "$dir/.env.$(env_suffix_for_file "$plain_file")"
 }
 
 dotenvx_public_key_var_for() {
@@ -119,16 +174,74 @@ dotenvx_public_key_var_for() {
   fi
 }
 
+# Public key variable name dotenvx derives from a working file name.
+public_key_var_for_work_file() {
+  local work_file="$1"
+  local base
+  base="$(basename "$work_file")"
+
+  local suffix
+  case "$base" in
+    .env) suffix="" ;;
+    .env.*) suffix="${base#.env.}" ;;
+    *) suffix="$base" ;;
+  esac
+
+  suffix="$(sanitize_slug "$suffix")"
+  if [ -n "$suffix" ]; then
+    echo "DOTENV_PUBLIC_KEY_${suffix}"
+  else
+    echo "DOTENV_PUBLIC_KEY"
+  fi
+}
+
+# Reuses the public key already stored in the encrypted file so that sealing
+# again never rotates the key.
+#
+# The public key line is copied verbatim, including its variable name. The
+# name is not derived from the file name on purpose: dotenvx has its own
+# naming rules (".env.my-config" becomes MY, not MY_CONFIG) and a wrong
+# guess would silently rotate the key and lock out other machines.
 copy_existing_dotenvx_public_key() {
   local encrypted_file="$1"
-  local plain_file="$2"
   if [ ! -f "$encrypted_file" ]; then
     return
   fi
 
-  local key_var
-  key_var="$(dotenvx_public_key_var_for "$plain_file")"
-  awk -v key="$key_var" -F= '$1 == key { print; exit }' "$encrypted_file"
+  awk '
+    /^DOTENV_PUBLIC_KEY[A-Z0-9_-]*=/ { print; exit }
+  ' "$encrypted_file"
+}
+
+# Prints the public key variable name used by an encrypted file, if any.
+public_key_var_in_encrypted_file() {
+  local encrypted_file="$1"
+  if [ ! -f "$encrypted_file" ]; then
+    return 1
+  fi
+
+  awk '
+    /^DOTENV_PUBLIC_KEY[A-Z0-9_-]*=/ {
+      name = $0
+      sub(/=.*/, "", name)
+      print name
+      found = 1
+      exit
+    }
+    END { exit(found ? 0 : 1) }
+  ' "$encrypted_file"
+}
+
+# Prints the private key variable name that belongs to an encrypted file.
+private_key_var_for_encrypted_file() {
+  local encrypted_file="$1"
+  local public_var
+  public_var="$(public_key_var_in_encrypted_file "$encrypted_file" || true)"
+  if [ -z "$public_var" ]; then
+    return 1
+  fi
+
+  printf '%s\n' "${public_var/DOTENV_PUBLIC_KEY/DOTENV_PRIVATE_KEY}"
 }
 
 trim_decrypted_meta() {
@@ -166,7 +279,7 @@ strip_dotenvx_file_header() {
 is_full_file_encryption() {
   local file="$1"
   case "$file" in
-    *.json|*.jsonc) return 0 ;;
+    *.toml|*.json|*.jsonc) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -197,33 +310,55 @@ prepare_encrypted_for_decryption() {
   commented_env_to_placeholder "$encrypted_file" encrypted
 }
 
+managed_file_payload_key() {
+  local file="$1"
+  local dir
+  dir="$(dirname "$file")"
+
+  local slug
+  if [ "$dir" = "." ]; then
+    slug="$(sanitize_slug "$(basename "$file")")"
+  else
+    slug="$(dir_slug_for_file "$dir")_$(sanitize_slug "$(basename "$file")")"
+  fi
+
+  printf 'DOTENVX_SYNC_FILE__%s\n' "$slug"
+}
+
+# Extracts the base64 payload of a full-file encrypted payload.
+extract_full_file_payload() {
+  local key="$1"
+  awk -v key="$key" -F= '
+    $1 == key {
+      value = substr($0, length(key) + 2)
+      print value
+      found = 1
+      exit
+    }
+    END {
+      if (!found) exit 1
+    }
+  ' | base64_decode
+}
+
 restore_decrypted_output() {
   local plain_file="$1"
-  if is_full_file_encryption "$plain_file"; then
-    local key
-    key="$(managed_file_payload_key "$plain_file")"
-    awk -v key="$key" -F= '
-      $1 == key {
-        value = substr($0, length(key) + 2)
-        print value
-        found = 1
-        exit
-      }
-      END {
-        if (!found) exit 1
-      }
-    ' | base64_decode
+
+  local key
+  key="$(managed_file_payload_key "$plain_file")"
+
+  # Buffer the decrypted stream once: the pipe can only be consumed a single
+  # time and both format detection and extraction need the same content.
+  local stream
+  stream="$(cat)"
+
+  if printf '%s\n' "$stream" | awk -v key="$key" -F= '$1 == key { found = 1; exit } END { exit(found ? 0 : 1) }'; then
+    printf '%s\n' "$stream" | extract_full_file_payload "$key"
     return
   fi
 
-  strip_dotenvx_file_header "$plain_file" | placeholder_to_commented_env
-}
-
-managed_file_payload_key() {
-  local file="$1"
-  local key
-  key="$(printf '%s' "$file" | tr '[:lower:]./-' '[:upper:]___' | sed 's/[^A-Z0-9_]/_/g')"
-  printf 'DOTENVX_SYNC_FILE__%s\n' "$key"
+  # Legacy line-based ciphertext (older wrangler.toml files).
+  printf '%s\n' "$stream" | strip_dotenvx_file_header "$plain_file" | placeholder_to_commented_env
 }
 
 commented_env_to_placeholder() {
@@ -500,7 +635,7 @@ cmd_seal() {
     tmp_encrypted_file="$(mktemp)"
 
     {
-      copy_existing_dotenvx_public_key "$encrypted_file" "$plain_file"
+      copy_existing_dotenvx_public_key "$encrypted_file"
       prepare_plain_for_encryption "$plain_file" plain
     } > "$tmp_plain_file"
     run_dotenvx encrypt -f "$tmp_plain_file" -fk "$ENV_KEYS_FILE" >/dev/null
@@ -620,12 +755,24 @@ cmd_check() {
       warn "plaintext newer than encrypted — run seal"
     fi
 
-    local suffix
-    suffix="$(env_suffix_for_file "$plain_file")"
-    local key_var="DOTENV_PRIVATE_KEY"
-    if [ -n "$suffix" ]; then
-      key_var="DOTENV_PRIVATE_KEY_${suffix}"
+    # Prefer the key name recorded in the encrypted file, because dotenvx
+    # derives it from the working file name and that mapping is not always
+    # guessable from the plaintext name.
+    local key_var=""
+    if [ -f "$encrypted_file" ]; then
+      key_var="$(private_key_var_for_encrypted_file "$encrypted_file" || true)"
     fi
+
+    if [ -z "$key_var" ]; then
+      local suffix
+      suffix="$(env_suffix_for_file "$plain_file")"
+      if [ -n "$suffix" ]; then
+        key_var="DOTENV_PRIVATE_KEY_${suffix}"
+      else
+        key_var="DOTENV_PRIVATE_KEY"
+      fi
+    fi
+
     if [ -n "${!key_var:-}" ]; then
       info "key env var present: $key_var"
     else
@@ -668,6 +815,10 @@ cmd_help() {
   echo "  3) DOTENVX_SYNC_FILES env var"
   echo "  4) $SYNC_FILES_CONFIG"
   echo "  5) defaults: .env.development, .env.production, wrangler.toml, wrangler.jsonc"
+  echo ""
+  echo "Notes:"
+  echo "  --all-env only scans the project root; nested files must be listed"
+  echo "  .toml / .json / .jsonc files are encrypted as a complete file"
   echo ""
   echo "Examples:"
   echo "  $0 seal --files '.env,.env.dev,.env.prod,wrangler.toml,wrangler.jsonc'"

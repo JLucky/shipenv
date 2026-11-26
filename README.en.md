@@ -78,6 +78,21 @@ bun run env:seal -- --files ".env,.env.dev,.env.prod,wrangler.toml,wrangler.json
 bun run env:unseal -- --files ".env,.env.dev,.env.prod,wrangler.toml,wrangler.jsonc"
 ```
 
+### Files in subdirectories
+
+Both `--files` and `.dotenvx-sync-files` accept paths:
+
+```bash
+bun run env:seal -- --files "apps/web/.env.production,apps/api/.env.production"
+```
+
+Files that share a base name but live in different directories get their own
+key (for example `DOTENV_PRIVATE_KEY_APPS__WEB_PRODUCTION`), so they never
+overwrite each other.
+
+Note that `--all-env` only scans the project root and does not recurse into
+subdirectories. Nested files have to be listed explicitly.
+
 ### Example: team-wide fixed config
 
 Create `.dotenvx-sync-files`:
@@ -112,8 +127,8 @@ bun run env:unseal
 - Store `.env.keys` in 1Password / Bitwarden or another password manager
 - You can also inject private keys through env vars (for example `DOTENV_PRIVATE_KEY`, `DOTENV_PRIVATE_KEY_PROD`)
 - Commented config lines in env style (for example `#API_KEY=xxx` and `# API_KEY = xxx`) are encrypted on `seal` and restored as comments on `unseal`
-- `wrangler.toml` content round-trips through `seal` / `unseal`, but `dotenvx` may normalize TOML spacing on restore
-- `wrangler.jsonc` is encrypted as a full file, so JSON property values are not left in the encrypted file and restore does not insert a JSONC-breaking `#` header
+- `wrangler.toml` and `wrangler.jsonc` are both encrypted as a **complete file**: the whole content is stored as a single encrypted value, so no plaintext fragment (including items inside multi-line arrays) ends up in the encrypted file, and the restored file is byte-for-byte identical to the original
+- Older `wrangler.toml` ciphertexts were encrypted line by line. They still decrypt correctly; the next `seal` upgrades them to full-file encryption without rotating the key
 
 ## Troubleshooting
 
@@ -129,4 +144,15 @@ bun run env:check:all
 ```bash
 bash scripts/dotenvx-env-sync.sh --help
 bash scripts/install-dotenvx-sync.sh --help
+```
+
+## Running the Tests
+
+Every test is a shell script that builds a throwaway project in a temp
+directory, so no test framework is required:
+
+```bash
+for test_file in tests/*.test.sh; do
+  bash "$test_file" || echo "FAILED: $test_file"
+done
 ```

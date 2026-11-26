@@ -78,6 +78,19 @@ bun run env:seal -- --files ".env,.env.dev,.env.prod,wrangler.toml,wrangler.json
 bun run env:unseal -- --files ".env,.env.dev,.env.prod,wrangler.toml,wrangler.jsonc"
 ```
 
+### 子目录里的文件
+
+`--files` 和 `.dotenvx-sync-files` 都可以写带路径的文件：
+
+```bash
+bun run env:seal -- --files "apps/web/.env.production,apps/api/.env.production"
+```
+
+同名但位于不同目录的文件会使用各自独立的密钥（`apps/web/.env.production` 对应
+`DOTENV_PRIVATE_KEY_APPS__WEB_PRODUCTION`），不会互相覆盖。
+
+注意 `--all-env` 只扫描项目根目录，不会递归进子目录；子目录文件需要显式列出。
+
 ### 示例：团队固定文件配置
 
 创建 `.dotenvx-sync-files`：
@@ -112,8 +125,8 @@ bun run env:unseal
 - 建议把 `.env.keys` 保存在 1Password/Bitwarden 等密码管理器中
 - 也可使用环境变量注入私钥（如 `DOTENV_PRIVATE_KEY`, `DOTENV_PRIVATE_KEY_PROD`）
 - 以 `#` 开头且符合注释配置格式的行（如 `#API_KEY=xxx`、`# API_KEY = xxx`）会在 `seal` 时加密，`unseal` 时恢复为注释格式
-- `wrangler.toml` 经过 `seal` / `unseal` 后，内容会恢复，但空格格式可能被 `dotenvx` 规范化
-- `wrangler.jsonc` 会作为完整文件加密，不会把 JSON 属性值留在密文文件里，解密后也不会插入破坏 JSONC 的 `#` 注释头
+- `wrangler.toml` 和 `wrangler.jsonc` 都作为**完整文件**加密：整个文件内容以单个密文值存储，密文文件里不会出现任何明文片段（包括多行数组里的元素），解密后内容与原文逐字节一致
+- `wrangler.toml` 早期版本曾按行加密，旧密文依然可以正常解开；下次 `seal` 会自动升级为完整文件加密，且不会更换密钥
 
 ## 故障排查
 
@@ -129,4 +142,14 @@ bun run env:check:all
 ```bash
 bash scripts/dotenvx-env-sync.sh --help
 bash scripts/install-dotenvx-sync.sh --help
+```
+
+## 运行测试
+
+测试全部是 shell 脚本，会在临时目录里建工程，不需要额外的测试框架：
+
+```bash
+for test_file in tests/*.test.sh; do
+  bash "$test_file" || echo "FAILED: $test_file"
+done
 ```
