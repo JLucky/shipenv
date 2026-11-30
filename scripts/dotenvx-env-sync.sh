@@ -279,7 +279,7 @@ strip_dotenvx_file_header() {
 is_full_file_encryption() {
   local file="$1"
   case "$file" in
-    *.toml|*.json|*.jsonc) return 0 ;;
+    *.json|*.jsonc) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -818,7 +818,7 @@ cmd_help() {
   echo ""
   echo "Notes:"
   echo "  --all-env only scans the project root; nested files must be listed"
-  echo "  .toml / .json / .jsonc files are encrypted as a complete file"
+  echo "  .json / .jsonc files are encrypted as a complete file"
   echo ""
   echo "Examples:"
   echo "  $0 seal --files '.env,.env.dev,.env.prod,wrangler.toml,wrangler.jsonc'"

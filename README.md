@@ -125,8 +125,8 @@ bun run env:unseal
 - 建议把 `.env.keys` 保存在 1Password/Bitwarden 等密码管理器中
 - 也可使用环境变量注入私钥（如 `DOTENV_PRIVATE_KEY`, `DOTENV_PRIVATE_KEY_PROD`）
 - 以 `#` 开头且符合注释配置格式的行（如 `#API_KEY=xxx`、`# API_KEY = xxx`）会在 `seal` 时加密，`unseal` 时恢复为注释格式
-- `wrangler.toml` 和 `wrangler.jsonc` 都作为**完整文件**加密：整个文件内容以单个密文值存储，密文文件里不会出现任何明文片段（包括多行数组里的元素），解密后内容与原文逐字节一致
-- `wrangler.toml` 早期版本曾按行加密，旧密文依然可以正常解开；下次 `seal` 会自动升级为完整文件加密，且不会更换密钥
+- `wrangler.toml` 经过 `seal` / `unseal` 后，内容会恢复，但空格格式可能被 `dotenvx` 规范化
+- `wrangler.jsonc` 会作为完整文件加密，不会把 JSON 属性值留在密文文件里，解密后也不会插入破坏 JSONC 的 `#` 注释头
 
 ## 故障排查
 

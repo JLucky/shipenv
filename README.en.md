@@ -127,8 +127,8 @@ bun run env:unseal
 - Store `.env.keys` in 1Password / Bitwarden or another password manager
 - You can also inject private keys through env vars (for example `DOTENV_PRIVATE_KEY`, `DOTENV_PRIVATE_KEY_PROD`)
 - Commented config lines in env style (for example `#API_KEY=xxx` and `# API_KEY = xxx`) are encrypted on `seal` and restored as comments on `unseal`
-- `wrangler.toml` and `wrangler.jsonc` are both encrypted as a **complete file**: the whole content is stored as a single encrypted value, so no plaintext fragment (including items inside multi-line arrays) ends up in the encrypted file, and the restored file is byte-for-byte identical to the original
-- Older `wrangler.toml` ciphertexts were encrypted line by line. They still decrypt correctly; the next `seal` upgrades them to full-file encryption without rotating the key
+- `wrangler.toml` content round-trips through `seal` / `unseal`, but `dotenvx` may normalize TOML spacing on restore
+- `wrangler.jsonc` is encrypted as a full file, so JSON property values are not left in the encrypted file and restore does not insert a JSONC-breaking `#` header
 
 ## Troubleshooting
 

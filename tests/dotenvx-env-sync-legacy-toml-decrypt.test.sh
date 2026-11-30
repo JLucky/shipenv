@@ -17,9 +17,9 @@ name = "demo"
 API_BASE = "https://example.com"
 TOML
 
-# Reproduce the legacy line-based ciphertext: before wrangler.toml switched
-# to full-file encryption the file content was encrypted as if it was a .env
-# file. dotenvx therefore still has to be able to decrypt it.
+# Reproduce the legacy line-based ciphertext: wrangler.toml is encrypted as if
+# it was a .env file, and older ciphertexts use that same format. dotenvx has
+# to keep being able to decrypt it.
 cp wrangler.toml .env.WRANGLER_TOML
 npx -y @dotenvx/dotenvx@latest encrypt -f .env.WRANGLER_TOML -fk .env.keys >/dev/null 2>&1
 mv .env.WRANGLER_TOML wrangler.toml.encrypted
@@ -38,8 +38,8 @@ test -f wrangler.toml
 grep -Eq '^name *= *"demo"$' wrangler.toml
 grep -Eq '^API_BASE *= *"https://example.com"$' wrangler.toml
 
-# Sealing again must upgrade the ciphertext to the full-file format without
-# rotating the key.
+# Sealing again must keep the same key and stay line-based (wrangler.toml is
+# not full-file encrypted).
 public_key_before="$(grep -o 'DOTENV_PUBLIC_KEY_WRANGLER_TOML=.*' wrangler.toml.encrypted)"
 private_key_before="$(grep -o 'DOTENV_PRIVATE_KEY_WRANGLER_TOML=.*' .env.keys)"
 
@@ -52,7 +52,7 @@ private_key_after="$(grep -o 'DOTENV_PRIVATE_KEY_WRANGLER_TOML=.*' .env.keys)"
 [ "$private_key_before" = "$private_key_after" ] || { echo "private key was rotated" >&2; exit 1; }
 [ "$(grep -c 'DOTENV_PRIVATE_KEY_WRANGLER_TOML=' .env.keys)" -eq 1 ] || { echo "duplicate key entries" >&2; exit 1; }
 
-if ! grep -Fq 'DOTENVX_SYNC_FILE__' wrangler.toml.encrypted; then
-  echo "expected the ciphertext to be upgraded to the full-file format" >&2
+if grep -Fq 'DOTENVX_SYNC_FILE__' wrangler.toml.encrypted; then
+  echo "wrangler.toml must stay line-based, not full-file" >&2
   exit 1
 fi
