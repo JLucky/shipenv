@@ -126,7 +126,7 @@ bun run env:unseal
 - `seal` generates/updates `.env.keys` for any existing managed file, including projects that only have `wrangler.toml` or `wrangler.jsonc`
 - Store `.env.keys` in 1Password / Bitwarden or another password manager
 - You can also inject private keys through env vars (for example `DOTENV_PRIVATE_KEY`, `DOTENV_PRIVATE_KEY_PROD`)
-- Commented config lines in env style (for example `#API_KEY=xxx` and `# API_KEY = xxx`) are encrypted on `seal` and restored as comments on `unseal`
+- Commented config lines in env style (for example `#API_KEY=xxx` and `# API_KEY = xxx`) are encrypted on `seal` and restored byte-for-byte on `unseal` (spacing after `#`, padding and trailing notes included)
 - `wrangler.toml` content round-trips through `seal` / `unseal`, but `dotenvx` may normalize TOML spacing on restore
 - `wrangler.jsonc` is encrypted as a full file, so JSON property values are not left in the encrypted file and restore does not insert a JSONC-breaking `#` header
 

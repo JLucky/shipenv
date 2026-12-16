@@ -361,13 +361,41 @@ restore_decrypted_output() {
   printf '%s\n' "$stream" | strip_dotenvx_file_header "$plain_file" | placeholder_to_commented_env
 }
 
+# Turns commented env-style lines into placeholder keys so dotenvx encrypts
+# them too, and so unsealing restores them.
+#
+# Two placeholder shapes exist:
+#   PREFIX_000001="<quoted original line>"      current: byte-exact restore
+#   PREFIX_000001__KEY=<value>                   legacy: rebuilt as "#KEY=value"
+#
+# The current shape stores the whole original line, because rebuilding it
+# from key and value loses the original spacing ("# KEY=v" became "#KEY=v")
+# and the padding of lines such as "# KEY=    # note". The value is quoted
+# because dotenvx treats an unquoted leading "#" as a comment and would leave
+# the line in plaintext.
 commented_env_to_placeholder() {
   local input_file="$1"
   local mode="${2:-plain}"
 
   awk -v mode="$mode" -v prefix="$COMMENTED_ENV_PLACEHOLDER_PREFIX" '
+    function dq_escape(s,   out, i, c, n) {
+      out = ""; n = length(s)
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (c == "\\" || c == "\"") out = out "\\"
+        out = out c
+      }
+      return out
+    }
+
     BEGIN { idx = 0 }
     {
+      # Already a placeholder (current or legacy) — leave it for dotenvx.
+      if ($0 ~ ("^" prefix "_[0-9]+(_[0-9]+)?")) {
+        print
+        next
+      }
+
       if ($0 ~ /^[[:space:]]*#[[:space:]]*[A-Za-z_][A-Za-z0-9_]*[[:space:]]*=.*/) {
         line = $0
         sub(/^[[:space:]]*#[[:space:]]*/, "", line)
@@ -386,23 +414,33 @@ commented_env_to_placeholder() {
           next
         }
 
-        value = substr(line, eq_pos + 1)
-        value_ltrim = value
-        sub(/^[[:space:]]+/, "", value_ltrim)
+        idx += 1
 
-        encrypted_candidate = value_ltrim
-        first_char = substr(encrypted_candidate, 1, 1)
-        if (first_char == "\"" || first_char == sprintf("%c", 39)) {
-          encrypted_candidate = substr(encrypted_candidate, 2)
-        }
+        if (mode == "encrypted") {
+          # Legacy ciphertext: "#KEY=encrypted:..." — keep the legacy shape so
+          # the matching legacy restore path rebuilds it.
+          value = substr(line, eq_pos + 1)
+          value_ltrim = value
+          sub(/^[[:space:]]+/, "", value_ltrim)
 
-        if (mode == "encrypted" && encrypted_candidate !~ /^encrypted:/) {
-          print
+          encrypted_candidate = value_ltrim
+          first_char = substr(encrypted_candidate, 1, 1)
+          if (first_char == "\"" || first_char == sprintf("%c", 39)) {
+            encrypted_candidate = substr(encrypted_candidate, 2)
+          }
+
+          if (encrypted_candidate !~ /^encrypted:/) {
+            print
+            next
+          }
+
+          printf "%s_%06d__%s=%s\n", prefix, idx, key, value_ltrim
           next
         }
 
-        idx += 1
-        printf "%s_%06d__%s=%s\n", prefix, idx, key, value_ltrim
+        # Plaintext: hand the untouched line to dotenvx, quoted so the whole
+        # value (leading "#" included) is encrypted.
+        printf "%s_%06d=\"%s\"\n", prefix, idx, dq_escape($0)
         next
       }
 
@@ -413,8 +451,21 @@ commented_env_to_placeholder() {
 
 placeholder_to_commented_env() {
   awk -v prefix="$COMMENTED_ENV_PLACEHOLDER_PREFIX" '
+    function dq_unescape(s,   out, i, c, n) {
+      out = ""; i = 1; n = length(s)
+      while (i <= n) {
+        c = substr(s, i, 1)
+        if (c == "\\" && i < n) { i++; c = substr(s, i, 1) }
+        out = out c
+        i++
+      }
+      return out
+    }
+
     {
-      if ($0 ~ ("^" prefix "_[0-9]+__[A-Za-z_][A-Za-z0-9_]*=.*")) {
+      # Legacy shape: rebuild "#KEY=value" (lossy by design; those files get
+      # rewritten into the current shape on the next seal).
+      if ($0 ~ ("^" prefix "_[0-9]+__[A-Za-z_][A-Za-z0-9_]*=")) {
         line = $0
         sub("^" prefix "_[0-9]+__", "", line)
 
@@ -427,6 +478,27 @@ placeholder_to_commented_env() {
         printf "#%s=%s\n", key, value
         next
       }
+
+      # Current shape: the value is the original line, still quoted.
+      if ($0 ~ ("^" prefix "_[0-9]+=")) {
+        value = substr($0, index($0, "=") + 1)
+
+        # Still ciphertext (seal writes the .encrypted file through this
+        # function): keep the placeholder line for dotenvx to decrypt later.
+        if (value ~ /^"?encrypted:/) {
+          print
+          next
+        }
+
+        if (value ~ /^".*"$/) {
+          value = substr(value, 2, length(value) - 2)
+          value = dq_unescape(value)
+        }
+
+        print value
+        next
+      }
+
       print
     }
   ' "$@"
