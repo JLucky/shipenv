@@ -6,10 +6,34 @@
 
 ## Repository Contents
 
+- `bin/shipenv.mjs`: global / `npx` CLI entrypoint (enables `--install-dotenvx` by default)
 - `scripts/install-dotenvx-sync.sh`: one-command installer (copies script, updates `package.json`, updates `.gitignore`)
 - `scripts/dotenvx-env-sync.sh`: encrypt / decrypt / status checks
 
-## One-command Install (run in a new project)
+## Quick Install (Recommended: CLI)
+
+**Option A: Install globally once per machine, then one word in any project**
+
+```bash
+# Once per machine (npm install -g / bun add -g also work)
+pnpm add -g github:JLucky/shipenv
+
+# In any project root:
+shipenv
+
+# Update global shipenv when upstream changes:
+shipenv update
+```
+
+**Option B: Zero-install one-off**
+
+```bash
+npx github:JLucky/shipenv
+```
+
+> The CLI installs `@dotenvx/dotenvx` into devDependencies by default; pass `--no-install-dotenvx` to skip. You can also run `shipenv seal`, `shipenv unseal`, or `shipenv check` directly.
+
+## Alternative: `curl | bash` Install
 
 ```bash
 curl --retry 3 --connect-timeout 10 --max-time 60 -fsSL \

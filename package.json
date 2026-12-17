@@ -1,0 +1,26 @@
+{
+  "name": "shipenv",
+  "version": "1.0.0",
+  "description": "Bootstrap and run dotenvx encrypted env sync across repositories.",
+  "type": "module",
+  "bin": {
+    "shipenv": "./bin/shipenv.mjs"
+  },
+  "files": [
+    "bin/shipenv.mjs",
+    "scripts/install-dotenvx-sync.sh",
+    "scripts/dotenvx-env-sync.sh",
+    "README.md",
+    "README.en.md"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/JLucky/shipenv.git"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "set -e; for t in tests/*.test.sh; do echo \"==> $t\"; bash \"$t\"; done"
+  }
+}

@@ -6,10 +6,34 @@
 
 ## 仓库内容
 
+- `bin/shipenv.mjs`：全局 / `npx` CLI 入口（默认自带 `--install-dotenvx`）
 - `scripts/install-dotenvx-sync.sh`：一键安装器（复制脚本、改 `package.json`、改 `.gitignore`）
 - `scripts/dotenvx-env-sync.sh`：执行加密/还原/状态检查
 
-## 一键安装（新项目中执行）
+## 快速安装（推荐：CLI 一条命令）
+
+**方式 A：新电脑全局装一次，之后每个新项目只需敲一个词**
+
+```bash
+# 新电脑执行一次（也可用 npm install -g 或 bun add -g）
+pnpm add -g github:JLucky/shipenv
+
+# 以后在任意新项目根目录执行：
+shipenv
+
+# shipenv 有更新时，升级本机全局版本：
+shipenv update
+```
+
+**方式 B：不装全局，直接单次执行**
+
+```bash
+npx github:JLucky/shipenv
+```
+
+> CLI 默认会一并安装 `@dotenvx/dotenvx` 到 devDependencies；如需跳过，加 `--no-install-dotenvx`。也支持直接运行 `shipenv seal` / `shipenv unseal` / `shipenv check`。
+
+## 备选：`curl | bash` 安装（不依赖 Node 包管理器）
 
 ```bash
 curl --retry 3 --connect-timeout 10 --max-time 60 -fsSL \
